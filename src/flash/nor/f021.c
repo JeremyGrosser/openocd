@@ -758,12 +758,8 @@ static int f021_write_host(struct flash_bank *bank, const uint8_t *buffer,
 	for (uint32_t pos = 0; pos < count; pos += info->row_width) {
 		const uint8_t *row = buffer + pos;
 		target_addr_t addr = bank->base + offset + pos;
-		bool blank = true;
 
-		for (unsigned int i = 0; i < info->row_width; i++)
-			blank &= row[i] == 0xff;
-		if (blank)
-			continue;
+		/* no skipping rows of all 0xff: their ECC is not 0xff */
 
 		retval = f021_wait_idle(target, F021_PROGRAM_TIMEOUT_MS, &fmstat);
 		if (retval == ERROR_OK)

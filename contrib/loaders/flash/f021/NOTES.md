@@ -254,6 +254,11 @@ Fapi_DataAndEcc / Fapi_EccOnly take the caller's ECC bytes. Data programmed
 without ECC verifies fine, but faults as soon as the CPU enables flash ECC
 checking (ACTLR.ATCMPCEN): the first fetch takes a prefetch abort.
 
+The ECC of all-ones data is not 0xFF for almost every address (2 of 71
+sampled addresses), so erased flash does not pass the ECC check. A row of
+all 0xFF that is part of an image (padding, constant data) still has to be
+programmed, or reading it with ECC checking enabled takes a data abort.
+
 ### ECC calculation (Fapi_calculateEcc)
 
 FEMU_ADDR = address of the 64-bit word, FEMU_DMSW = the word at the lower

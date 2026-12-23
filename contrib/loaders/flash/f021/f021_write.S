@@ -53,17 +53,7 @@ _start:
 	ldr	r10, =FMSTAT_ERR
 
 row:
-	/* skip rows that are all 0xff: they are already in the erased state */
-	mov	r6, #0
-	mvn	r9, #0
-1:	ldr	r7, [r1, r6]
-	and	r9, r9, r7
-	add	r6, r6, #4
-	cmp	r6, r3
-	bne	1b
-	cmn	r9, #1
-	beq	next
-
+	/* rows of all 0xff are programmed too: their ECC is not 0xff */
 	/* wait for the FSM to become idle */
 2:	ldr	r4, [r5, #FMSTAT]
 	tst	r4, #FMSTAT_BUSY
