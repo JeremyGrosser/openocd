@@ -42,6 +42,7 @@ static const struct flash_driver * const flash_drivers[] = {
 	&em357_flash,
 	&eneispif_flash,
 	&esirisc_flash,
+	&f021_flash,
 	&faux_flash,
 	&fespi_flash,
 	&fm3_flash,

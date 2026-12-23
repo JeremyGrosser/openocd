@@ -279,6 +279,7 @@ extern const struct flash_driver efm32_flash;
 extern const struct flash_driver em357_flash;
 extern const struct flash_driver eneispif_flash;
 extern const struct flash_driver esirisc_flash;
+extern const struct flash_driver f021_flash;
 extern const struct flash_driver faux_flash;
 extern const struct flash_driver fespi_flash;
 extern const struct flash_driver fm3_flash;

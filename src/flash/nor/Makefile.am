@@ -34,6 +34,7 @@ NOR_DRIVERS = \
 	%D%/em357.c \
 	%D%/eneispif.c \
 	%D%/esirisc_flash.c \
+	%D%/f021.c \
 	%D%/faux.c \
 	%D%/fespi.c \
 	%D%/fm3.c \
