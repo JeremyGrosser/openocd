@@ -4,9 +4,11 @@
  * TI Hercules F021 flash programming loop (ARM state, little-endian).
  *
  * The host side (src/flash/nor/f021.c) configures the flash state machine
- * timing, selects the bank, enables the sectors and enables automatic ECC
- * generation before running this. This loop only feeds one bank row at a
- * time into the FSM write buffer and issues PROGRAM commands.
+ * timing, selects the bank and enables the sectors before running this.
+ * This loop feeds one bank row at a time into the FSM write buffer, computes
+ * the ECC byte of each 64-bit word with the FEMU ECC calculator (as
+ * Fapi_issueProgrammingCommand does in Fapi_AutoEccGeneration mode) and
+ * issues PROGRAM commands.
  *
  * In:
  *   r0 = flash destination address (row aligned)
@@ -17,7 +19,7 @@
  *   r0 = address of the failing row (or end address on success)
  *   r4 = 0 on success, otherwise FMSTAT of the failing operation
  *
- * Clobbers r5-r10.
+ * Clobbers r5-r11.
  */
 
 	.text
@@ -26,9 +28,14 @@
 	.syntax unified
 
 #define FMC_BASE	0xfff87000
+#define FEMU_DLSW	0x058
+#define FEMU_DMSW	0x05c
+#define FEMU_ECC	0x060
+#define FEMU_ADDR	0x068
 #define FMSTAT		0x054
 #define FADDR		0x110
 #define FWPWRITE0	0x120
+#define FWPWRITE_ECC	0x140
 #define FSM_COMMAND	0x20c
 #define FSM_WR_ENA	0x288
 #define FSM_EXECUTE	0x2b4
@@ -73,6 +80,28 @@ row:
 	add	r6, r6, #4
 	cmp	r6, r3
 	bne	3b
+
+	/*
+	 * ECC of each 64-bit word: FEMU_ADDR = address, FEMU_DMSW = word at
+	 * the lower address, FEMU_DLSW = the next one. Word n of the row goes
+	 * to FWPWRITE_ECC byte n ^ 3.
+	 */
+	mov	r6, #0
+5:	add	r8, r0, r6
+	str	r8, [r5, #FEMU_ADDR]
+	ldr	r8, [r1, r6]
+	str	r8, [r5, #FEMU_DMSW]
+	add	r9, r6, #4
+	ldr	r8, [r1, r9]
+	str	r8, [r5, #FEMU_DLSW]
+	ldr	r8, [r5, #FEMU_ECC]
+	lsr	r9, r6, #3
+	eor	r9, r9, #3
+	add	r11, r5, #FWPWRITE_ECC
+	strb	r8, [r11, r9]
+	add	r6, r6, #8
+	cmp	r6, r3
+	bne	5b
 
 	mov	r6, #CMD_PROGRAM
 	bl	fsm_cmd

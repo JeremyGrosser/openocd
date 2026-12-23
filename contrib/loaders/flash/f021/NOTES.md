@@ -127,13 +127,17 @@ FSM_WR_ENA = 5.
 | 0x090 | FVNVCT          |     | VIN_CT[4:0], VCG2P5CT[12:8]                           |
 | 0x094 | FVSLP           |     | VSL_P[15:12]                                          |
 | 0x098 | FVWLCT          |     | VWLCT_P[4:0]                                          |
+| 0x058 | FEMU_DLSW       |     | ECC calculator: second (higher address) data word     |
+| 0x05C | FEMU_DMSW       |     | ECC calculator: first (lower address) data word       |
+| 0x060 | FEMU_ECC        |     | ECC calculator result [7:0]                           |
+| 0x068 | FEMU_ADDR       |     | ECC calculator: address of the 64-bit word            |
 | 0x0A8 | FSEQPMP         |     | SEQ_PUMP[7:0]                                         |
 | 0x100 | FBSTROBES       |     | set to 0x00010104                                     |
 | 0x104 | FPSTROBES       |     | set to 0x00000103                                     |
 | 0x108 | FBMODE          |     | set to 0                                              |
 | 0x10C | FTCR            |     | TCR[6:0], cleared                                     |
 | 0x110 | FADDR           |     | FSM command address                                   |
-| 0x11C | FTCTRL          |     | AUTO_CALC_EN[24]: FSM computes the ECC                |
+| 0x11C | FTCTRL          |     | not used by the library; bit 24 does not stick        |
 | 0x120 | FWPWRITE0..7    |     | write data buffer, 0x120..0x13C                       |
 | 0x140 | FWPWRITE_ECC    |     | ECC bytes; byte `3 - ((addr >> 3) & 3)` belongs to the 64 bits at addr |
 | 0x200 | FSM_GLBCTRL     |     | CLKSEL[0]                                             |
@@ -236,20 +240,27 @@ FMSTAT error bits must be 0.
 
 ### Program
 
-FTCTRL.AUTO_CALC_EN = 1 to let the FSM compute the ECC (0 to supply it in
-FWPWRITE_ECC). Per row of the bank width (16 bytes for banks 0/1, 8 for bank
-7): ClearStatus; FADDR = address; write the data into FWPWRITE0..; ProgramData;
-wait for BUSY to clear; check FMSTAT. Partial rows put the bytes at
-FWPWRITE offset `addr & (width - 1)`.
+The FSM never generates ECC by itself: every PROGRAM operation writes the
+ECC bytes in FWPWRITE_ECC along with the data (0xFF leaves the ECC erased).
+Per row of the bank width (16 bytes for banks 0/1, 8 for bank 7):
+ClearStatus; FADDR = address; write the data into FWPWRITE0..; write the ECC
+of each 64-bit word n of the row into FWPWRITE_ECC byte `n ^ 3`;
+ProgramData; wait for BUSY to clear; check FMSTAT. Partial rows put the
+bytes at FWPWRITE offset `addr & (width - 1)`.
 
-With AUTO_CALC_EN the ECC of a 64-bit word is computed once, so each 64-bit
-word must be programmed in one operation.
+Fapi_issueProgrammingCommand in Fapi_AutoEccGeneration mode computes the
+ECC with Fapi_calculateEcc; Fapi_DataOnly leaves FWPWRITE_ECC alone, and
+Fapi_DataAndEcc / Fapi_EccOnly take the caller's ECC bytes. Data programmed
+without ECC verifies fine, but faults as soon as the CPU enables flash ECC
+checking (ACTLR.ATCMPCEN): the first fetch takes a prefetch abort.
 
 ### ECC calculation (Fapi_calculateEcc)
 
-Uses the same hardware: AUTO_CALC_EN = 1, FADDR = addr & ~31, write the two
-data words to FWPWRITE[(addr >> 2) & 6] and the next, read FWPWRITE_ECC byte
-`3 - ((addr >> 3) & 3)`, AUTO_CALC_EN = 0. The address is part of the ECC.
+FEMU_ADDR = address of the 64-bit word, FEMU_DMSW = the word at the lower
+address, FEMU_DLSW = the next word, then read FEMU_ECC[7:0]. Checked against
+the customer OTP of an RM42L432, which was programmed with ECC. In the ECC
+regions (0xF0400000 etc.) the byte for 64-bit word n is likewise at byte
+`n ^ 3` of each 32-bit word.
 
 ## Other CCS target programs
 

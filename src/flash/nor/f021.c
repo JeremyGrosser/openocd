@@ -36,6 +36,10 @@
 #define FMC_FBSE			0x034	/* bank sector enable */
 #define FMC_FMAC			0x050	/* BANK[2:0] */
 #define FMC_FMSTAT			0x054
+#define FMC_FEMU_DLSW			0x058
+#define FMC_FEMU_DMSW			0x05c
+#define FMC_FEMU_ECC			0x060
+#define FMC_FEMU_ADDR			0x068
 #define FMC_FLOCK			0x064	/* 0xaa55 unlocks the voltage registers */
 #define FMC_FVREADCT			0x080
 #define FMC_FVHVCT1			0x084
@@ -50,8 +54,8 @@
 #define FMC_FBMODE			0x108
 #define FMC_FTCR			0x10c
 #define FMC_FADDR			0x110
-#define FMC_FTCTRL			0x11c	/* AUTO_CALC_EN[24] */
 #define FMC_FWPWRITE0			0x120
+#define FMC_FWPWRITE_ECC		0x140
 #define FMC_FSM_COMMAND			0x20c
 #define FMC_FSM_PE_OSU			0x210
 #define FMC_FSM_VSTAT			0x214
@@ -91,7 +95,6 @@
 #define FSM_WR_ENA_ENABLE		5
 #define FSM_WR_ENA_DISABLE		2
 #define FSM_EXECUTE_GO			0x15
-#define FTCTRL_AUTO_CALC_EN		BIT(24)
 
 /* FSM commands */
 #define FSM_CMD_PROGRAM			0x02
@@ -722,6 +725,28 @@ static int f021_erase(struct flash_bank *bank, unsigned int first, unsigned int 
 }
 
 /* slow path, one row at a time through debugger memory accesses */
+/*
+ * ECC of the 64-bit word at addr, from the FMC's FEMU ECC calculator (what
+ * Fapi_calculateEcc does). lo is the word at the lower address. The FSM
+ * does not generate ECC by itself: each program operation takes the ECC
+ * from FWPWRITE_ECC, byte (n ^ 3) for the n-th 64-bit word of the row.
+ */
+static int f021_calc_ecc(struct target *target, uint32_t addr, uint32_t lo,
+		uint32_t hi, uint8_t *ecc)
+{
+	uint32_t val;
+	int retval = f021_write_reg(target, FMC_FEMU_ADDR, addr);
+	if (retval == ERROR_OK)
+		retval = f021_write_reg(target, FMC_FEMU_DMSW, lo);
+	if (retval == ERROR_OK)
+		retval = f021_write_reg(target, FMC_FEMU_DLSW, hi);
+	if (retval == ERROR_OK)
+		retval = f021_read(target, FMC_FEMU_ECC, &val);
+	if (retval == ERROR_OK)
+		*ecc = val & 0xff;
+	return retval;
+}
+
 static int f021_write_host(struct flash_bank *bank, const uint8_t *buffer,
 		uint32_t offset, uint32_t count)
 {
@@ -748,6 +773,16 @@ static int f021_write_host(struct flash_bank *bank, const uint8_t *buffer,
 		for (unsigned int i = 0; retval == ERROR_OK && i < info->row_width; i += 4)
 			retval = f021_write_reg(target, FMC_FWPWRITE0 + i,
 					target_buffer_get_u32(target, row + i));
+		for (unsigned int i = 0; retval == ERROR_OK && i < info->row_width; i += 8) {
+			uint8_t ecc;
+
+			retval = f021_calc_ecc(target, (uint32_t)addr + i,
+					target_buffer_get_u32(target, row + i),
+					target_buffer_get_u32(target, row + i + 4), &ecc);
+			if (retval == ERROR_OK)
+				retval = target_write_u8(target,
+						FMC_BASE + FMC_FWPWRITE_ECC + ((i / 8) ^ 3), ecc);
+		}
 		if (retval == ERROR_OK)
 			retval = f021_fsm_cmd(target, FSM_CMD_PROGRAM);
 		if (retval == ERROR_OK)
@@ -847,8 +882,6 @@ static int f021_write(struct flash_bank *bank, const uint8_t *buffer,
 		uint32_t offset, uint32_t count)
 {
 	struct f021_bank *info = bank->driver_priv;
-	struct target *target = bank->target;
-	uint32_t ftctrl;
 	int retval;
 
 	/* the flash core pads writes to write_{start,end}_alignment */
@@ -861,21 +894,12 @@ static int f021_write(struct flash_bank *bank, const uint8_t *buffer,
 	if (retval != ERROR_OK)
 		return retval;
 
-	/* let the FSM generate the ECC bits */
-	retval = f021_read(target, FMC_FTCTRL, &ftctrl);
-	if (retval == ERROR_OK)
-		retval = f021_write_reg(target, FMC_FTCTRL, ftctrl | FTCTRL_AUTO_CALC_EN);
-	if (retval != ERROR_OK)
-		return retval;
-
 	retval = f021_write_algo(bank, buffer, offset, count);
 	if (retval == ERROR_TARGET_RESOURCE_NOT_AVAILABLE) {
 		LOG_WARNING("F021: no working area available, falling back to slow writes");
 		retval = f021_write_host(bank, buffer, offset, count);
 	}
-
-	int retval2 = f021_write_reg(target, FMC_FTCTRL, ftctrl);
-	return retval != ERROR_OK ? retval : retval2;
+	return retval;
 }
 
 static int f021_protect_check(struct flash_bank *bank)
