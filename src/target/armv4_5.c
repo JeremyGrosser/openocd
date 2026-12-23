@@ -1698,7 +1698,8 @@ int arm_blank_check_memory(struct target *target,
 			10000, &arm_algo);
 
 	if (retval == ERROR_OK) {
-		blocks[0].result = buf_get_u32(reg_params[2].value, 0, 32);
+		/* the loader returns the AND of all bytes in r2 */
+		blocks[0].result = buf_get_u32(reg_params[2].value, 0, 32) == erased_value;
 		*checked = 1;	/* only one block has been checked */
 	}
 
